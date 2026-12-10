@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Медиа-пайплайн</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1000px; margin: 20px auto; padding: 0 10px; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 10px 0; }
+    .thumb { width: 160px; height: 160px; object-fit: cover; border-radius: 6px; }
+    .row { display: flex; gap: 12px; align-items: flex-start; }
+    .error { color: #b00020; margin: 10px 0; font-weight: bold; }
+    .ok { color: #0a7a2f; margin: 10px 0; }
+    button { cursor: pointer; }
+    label { display: block; margin: 8px 0 4px; }
+    .meta { font-size: 14px; color: #444; }
+  </style>
+</head>
+<body>
+  <h1>Загрузка изображений</h1>
+
+  <form id="form" class="card">
+    <label>Файл (JPEG/PNG/WebP, до 5 МБ):
+      <input type="file" name="image" id="image" required />
+    </label>
+    <label>Водяной знак (до 30 символов):
+      <input type="text" name="watermark" id="watermark" maxlength="30" placeholder="например: MySite" />
+    </label>
+    <label>Качество WebP (<span id="qVal">80</span>):
+      <input type="range" id="quality" min="30" max="95" value="80" />
+    </label>
+    <button type="submit" id="submitBtn">Загрузить</button>
+  </form>
+
+  <div id="error" class="error" hidden></div>
+  <div id="success" class="ok" hidden></div>
+
+  <h2>Галерея</h2>
+  <div id="gallery"></div>
+
+  <script>
+    const form = document.getElementById('form');
+    const errorBox = document.getElementById('error');
+    const successBox = document.getElementById('success');
+    const gallery = document.getElementById('gallery');
+    const qualityInput = document.getElementById('quality');
+    const qVal = document.getElementById('qVal');
+    const submitBtn = document.getElementById('submitBtn');
+
+    qualityInput.addEventListener('input', () => {
+      qVal.textContent = qualityInput.value;
+    });
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.hidden = false;
+      successBox.hidden = true;
+    }
+    function showSuccess(msg) {
+      successBox.textContent = msg;
+      successBox.hidden = false;
+      errorBox.hidden = true;
+    }
+
+    async function loadGallery() {
+      const res = await fetch('/api/images');
+      const list = await res.json();
+      gallery.innerHTML = '';
+
+      if (list.length === 0) {
+        gallery.innerHTML = '<p>Пока нет загруженных изображений.</p>';
+        return;
+      }
+
+      list.forEach((item) => {
+        const card = document.createElement('div');
+        card.className = 'card row';
+        card.innerHTML = `
+          <img class="thumb" src="${item.thumbUrl}" alt="thumb" />
+          <div class="meta">
+            <div><b>ID:</b> ${item.id}</div>
+            <div><b>Формат:</b> ${item.originalFormat}</div>
+            <div><b>Было → стало:</b> ${(item.originalSize / 1024).toFixed(1)} КБ →
+              ${(item.finalSize / 1024).toFixed(1)} КБ
+              (<b>−${item.compressionPercent}%</b>)</div>
+            <div><b>Размер:</b> ${item.width}×${item.height}</div>
+            <div><b>Водяной знак:</b> ${item.watermarkText || '—'}</div>
+            <div>
+              <a href="${item.fullUrl}" target="_blank">Открыть полную версию</a>
+              &nbsp;|&nbsp;
+              <button data-id="${item.id}" class="delBtn">Удалить</button>
+            </div>
+          </div>
+        `;
+        gallery.appendChild(card);
+      });
+
+      document.querySelectorAll('.delBtn').forEach((btn) => {
+        btn.addEventListener('click', async (e) => {
+          const id = e.target.getAttribute('data-id');
+          if (!confirm('Удалить изображение?')) return;
+          const res = await fetch(`/api/images/${id}`, { method: 'DELETE' });
+          if (res.ok) {
+            showSuccess('Изображение удалено');
+            loadGallery();
+          } else {
+            showError('Не удалось удалить изображение');
+          }
+        });
+      });
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorBox.hidden = true;
+      successBox.hidden = true;
+
+      const fileInput = document.getElementById('image');
+      if (!fileInput.files[0]) {
+        showError('Выберите файл');
+        return;
+      }
+
+      const fd = new FormData();
+      fd.append('image', fileInput.files[0]);
+      fd.append('watermark', document.getElementById('watermark').value);
+      fd.append('quality', qualityInput.value);
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Загрузка...';
+
+      try {
+        const res = await fetch('/api/images', { method: 'POST', body: fd });
+        const data = await res.json();
+
+        if (!res.ok) {
+          showError(data.error || 'Ошибка загрузки');
+          return;
+        }
+
+        showSuccess('Файл успешно загружен и обработан!');
+        form.reset();
+        qVal.textContent = qualityInput.value;
+        loadGallery();
+      } catch (err) {
+        showError('Сетевая ошибка: ' + err.message);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Загрузить';
+      }
+    });
+
+    loadGallery();
+  </script>
+</body>
+</html>
